@@ -13,7 +13,7 @@ import type {
   StreamEmission,
   StreamParser,
 } from './types.js';
-import { responsesToolOutput } from '../providers/responses-input.js';
+import { failedToolOutput, responsesToolOutput } from '../providers/responses-input.js';
 
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
@@ -102,6 +102,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
       const onAltered = options.fidelity ? () => options.fidelity!.alter(index) : undefined;
+      const onErrorMarked = options.fidelity ? (callId: string) => options.fidelity!.markError(index, callId) : undefined;
       const nativeItems = message.metadata?.[OPENAI_RESPONSES_ITEMS_METADATA_KEY];
       if (Array.isArray(nativeItems)) {
         items.push(...nativeItems as NativeItem[]);
@@ -113,7 +114,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       let pendingParts: ContentBlock[] = [];
       const flushPending = () => {
         if (pendingParts.length === 0) return;
-        items.push(...this.convertBlocks(message, pendingParts, options.assistantParticipant, onAltered));
+        items.push(...this.convertBlocks(message, pendingParts, options.assistantParticipant, onAltered, onErrorMarked));
         pendingParts = [];
       };
 
@@ -130,6 +131,9 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         }
 
         flushPending();
+        // A raw item goes out as it is, so a failed result sent this way says
+        // nowhere that its call failed.
+        if (block.type === 'tool_result' && block.isError) onAltered?.();
         const key = responsesRawItemKey(rawItem);
         const sent = seenRawItems.get(key);
         if (!sent) {
@@ -169,6 +173,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
     blocks: ContentBlock[],
     assistantParticipant: string,
     onAltered?: () => void,
+    onErrorMarked?: (callId: string) => void,
   ): NativeItem[] {
     const isAssistant = message.participant === assistantParticipant;
     const out: NativeItem[] = [];
@@ -217,13 +222,21 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         });
       } else if (block.type === 'tool_result') {
         flushMessage();
-        // A function_call_output has no error flag, so a failed result reads as a plain one.
+        // A function_call_output has no error flag: a failed result is sent with
+        // the fixed error line before its output (failedToolOutput) and noted
+        // apart from a loss, so a consumer can tell the two.
         const { output, loses } = responsesToolOutput(block.content);
-        if (loses || block.isError) onAltered?.();
+        if (loses) onAltered?.();
+        if (block.isError) {
+          // Named by its call id. A result that names no call goes out with the
+          // line too, but cannot be named in the report: its message stays altered.
+          if (typeof block.toolUseId === 'string' && block.toolUseId !== '') onErrorMarked?.(block.toolUseId);
+          else onAltered?.();
+        }
         out.push({
           type: 'function_call_output',
           call_id: block.toolUseId,
-          output,
+          output: block.isError ? failedToolOutput(output) : output,
         });
       } else if (block.type === 'redacted_thinking') {
         flushMessage();

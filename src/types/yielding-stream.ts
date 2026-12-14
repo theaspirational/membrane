@@ -130,6 +130,18 @@ export interface RoundReport {
    */
   altered: { messages: number[]; injected: Array<[number, number]> };
   /**
+   * The messages of `altered.messages` (same coordinates) whose only
+   * difference from verbatim is the error line a failed tool result is sent
+   * with on a wire that has no error flag (the OpenAI Responses formatter's
+   * `RESPONSES_TOOL_ERROR_LINE` before the result's whole output), each with
+   * the call ids of the results sent so, in the order sent. A consumer
+   * checks `calls` against the failed results of its own message: a failed
+   * result not named here was not sent with the line. A message that lost
+   * anything else is in `altered.messages` only. Absent when there is none,
+   * and whenever `fidelity` is not 'established'.
+   */
+  errorMarked?: Array<{ message: number; calls: string[] }>;
+  /**
    * 'established' when every step of the build and transport reports its
    * alterations and none was unattributable; 'unknown' otherwise (an
    * uninstrumented path, an image opt-in shedding replaced, a beforeRequest

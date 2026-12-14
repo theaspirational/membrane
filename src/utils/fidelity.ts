@@ -48,6 +48,14 @@ import type { ContentBlock } from '../types/content.js';
 export class FidelityNotes {
   /** Indices, in the builder's input messages, whose content was not carried verbatim. */
   readonly altered = new Set<number>();
+  /**
+   * Per message index, the tool call ids whose failed result was sent with
+   * the wire's explicit error line in place of an error flag the wire has no
+   * field for, in the order sent. Not verbatim, so the round report names
+   * such a message altered too; a message here and not in `altered` lost
+   * nothing else.
+   */
+  readonly errorMarked = new Map<number, string[]>();
   /** Content changed somewhere no message index can be attached to. */
   unattributed = false;
   /** Some part of the build or transport does not report alterations. */
@@ -62,6 +70,12 @@ export class FidelityNotes {
 
   alter(index: number): void {
     this.altered.add(index);
+  }
+
+  markError(index: number, callId: string): void {
+    const calls = this.errorMarked.get(index);
+    if (calls) calls.push(callId);
+    else this.errorMarked.set(index, [callId]);
   }
 
   /** Remember that an occurrence of `block`, as sent on the request, came from message `index`. */
@@ -107,6 +121,7 @@ export class FidelityNotes {
   copy(): FidelityNotes {
     const notes = new FidelityNotes(this.owners);
     for (const index of this.altered) notes.alter(index);
+    for (const [index, calls] of this.errorMarked) for (const callId of calls) notes.markError(index, callId);
     notes.unattributed = this.unattributed;
     notes.uninstrumented = this.uninstrumented;
     notes.mutatedInPlace = this.mutatedInPlace;

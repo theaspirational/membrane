@@ -170,6 +170,20 @@ export function responsesToolOutput(content: unknown): { output: unknown; loses:
   return { output: parts, loses };
 }
 
+/**
+ * A `function_call_output` has no error flag. A failed tool result is sent
+ * with this fixed first line before its whole output, so the model is told
+ * the call failed rather than left to infer it from the text.
+ */
+export const RESPONSES_TOOL_ERROR_LINE = '[tool call failed]';
+
+/** `output` (what responsesToolOutput returned) with RESPONSES_TOOL_ERROR_LINE before it. */
+export function failedToolOutput(output: unknown): unknown {
+  if (Array.isArray(output)) return [{ type: 'input_text', text: RESPONSES_TOOL_ERROR_LINE }, ...output];
+  const text = typeof output === 'string' ? output : JSON.stringify(output ?? null);
+  return text === '' ? RESPONSES_TOOL_ERROR_LINE : `${RESPONSES_TOOL_ERROR_LINE}\n${text}`;
+}
+
 const UNUSABLE_IMAGE_SOURCE_TEXT =
   '[system: an image in this tool result was NOT shown to you. This request couldn\'t carry it, ' +
   'so you are not seeing it.]';

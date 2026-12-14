@@ -2005,12 +2005,28 @@ export class Membrane {
     const injected = new Map<string, [number, number]>();
     const alterInjected = (batch: number, index: number) => injected.set(`${batch}:${index}`, [batch, index]);
     for (const [batch, index] of input.injectedAlterations ?? []) alterInjected(batch, index);
-    for (const at of input.fidelity.altered) {
+    // A message whose failed tool result took the wire's error line is not
+    // verbatim: it is named altered like any other, and named in
+    // `errorMarked` as well, with those results' call ids, when that line is
+    // all that differs.
+    const lost = new Set<number>();
+    const marked = new Map<number, string[]>();
+    for (const at of new Set([...input.fidelity.altered, ...input.fidelity.errorMarked.keys()])) {
       const origin: MessageOrigin = input.origins ? (input.origins[at] ?? { kind: 'own' }) : { kind: 'input', index: at };
-      if (origin.kind === 'input') messages.push(origin.index);
-      else if (origin.kind === 'injected') alterInjected(origin.batch, origin.index);
+      if (origin.kind === 'input') {
+        messages.push(origin.index);
+        if (input.fidelity.altered.has(at)) lost.add(origin.index);
+        const calls = input.fidelity.errorMarked.get(at);
+        if (calls) marked.set(origin.index, [...(marked.get(origin.index) ?? []), ...calls]);
+      } else if (origin.kind === 'injected') alterInjected(origin.batch, origin.index);
     }
     messages.sort((a, b) => a - b);
+    // With a change no message index could be attached to, nothing is known
+    // to differ by that line alone.
+    const errorMarked = !input.fidelity.established ? [] : [...marked]
+      .filter(([message]) => !lost.has(message))
+      .sort((a, b) => a[0] - b[0])
+      .map(([message, calls]) => ({ message, calls }));
     const injectedPairs = [...injected.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const usage: RoundUsage = {};
     const counts = ['inputTokens', 'outputTokens', 'cacheCreationTokens', 'cacheCreation1hTokens', 'cacheReadTokens', 'thinkingTokens'] as const;
@@ -2024,6 +2040,7 @@ export class Membrane {
       usage,
       ...(input.injectedBatch ? { injectedBatch: input.injectedBatch } : {}),
       altered: { messages, injected: injectedPairs },
+      ...(errorMarked.length > 0 ? { errorMarked } : {}),
       fidelity: input.fidelity.established ? 'established' : 'unknown',
       ...(input.thinking
         ? { thinking: Membrane.thinkingReport(input.thinking.entries, input.fidelity, input.origins, input.thinking.messages) }
